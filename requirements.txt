@@ -1,5 +1,8 @@
-aiogram
+aiogram>=3.0.0
 aiosqlite
-matplotlib
 python-dotenv
+matplotlib
+aiohttp
+numpy
+opencv-python-headless
 pypdf
