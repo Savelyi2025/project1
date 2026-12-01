@@ -8,6 +8,11 @@ import logging
 import os
 import re
 from dotenv import load_dotenv
+import handlers_statements
+import handlers_ai
+import handlers_family
+import handlers_invest
+import handlers_support
 
 import matplotlib
 
@@ -52,8 +57,10 @@ def get_main_kb():
     kb = [
         [KeyboardButton(text="📊 Отчет и прогноз"), KeyboardButton(text="📈 График расходов")],
         [KeyboardButton(text="🐷 Копилка"), KeyboardButton(text="🔄 Подписки")],
-        [KeyboardButton(text="🎯 Лимит"), KeyboardButton(text="📜 История")],
-        [KeyboardButton(text="🔍 Поиск по тратам"), KeyboardButton(text="📥 Экспорт CSV")]
+        [KeyboardButton(text="🧠 ИИ-советник"), KeyboardButton(text="👨‍👩‍👧‍👦 Семья")],
+        [KeyboardButton(text="📈 Портфель"), KeyboardButton(text="🎯 Лимит")],
+        [KeyboardButton(text="📜 История"), KeyboardButton(text="🔍 Поиск по тратам")],
+        [KeyboardButton(text="📥 Экспорт CSV"), KeyboardButton(text="💬 Поддержка")]
     ]
     return ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
 
@@ -565,18 +572,6 @@ async def process_delete_goal(callback: types.CallbackQuery):
         await callback.answer("Не удалось удалить цель.", show_alert=True)
 
 
-
-@dp.callback_query(F.data.startswith("goal_del_"))
-async def process_delete_goal(callback: types.CallbackQuery):
-    goal_id = int(callback.data.split("_"))
-    deleted = await db.delete_goal(callback.from_user.id, goal_id)
-    if deleted:
-        await callback.answer("Цель удалена!")
-        await callback.message.edit_text("🗑 Цель удалена. Нажмите «🐷 Копилка», чтобы обновить список.")
-    else:
-        await callback.answer("Цель уже была удалена.", show_alert=True)
-
-
 @dp.message(F.text == "🔄 Подписки")
 async def show_subscriptions(message: types.Message):
     subs = await db.get_subscriptions(message.from_user.id)
@@ -628,6 +623,14 @@ async def process_pay_sub(callback: types.CallbackQuery):
         return
 
     title, amount = sub
+    balance = await db.get_total_balance(user_id)
+    if amount > balance:
+        await callback.answer(
+            f"Недостаточно средств! Доступно: {balance:.2f} ₽, нужно: {amount:.2f} ₽",
+            show_alert=True
+        )
+        return
+
     category = f"Подписка: {title}"
     await db.add_transaction(user_id, "expense", category, amount)
 
@@ -704,6 +707,51 @@ async def process_delete_sub(callback: types.CallbackQuery):
         await callback.answer("Подписка уже была удалена.", show_alert=True)
 
 
+@dp.message(F.text == "📥 Экспорт CSV")
+async def export_csv(message: types.Message):
+    rows = await db.get_all_transactions(message.from_user.id)
+    if not rows:
+        await message.answer("За текущий месяц у Вас пока нет операций для выгрузки.")
+        return
+
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(["ID", "Дата и время", "Тип", "Категория", "Сумма (руб.)"])
+
+    total_income = 0.0
+    total_expense = 0.0
+
+    for trans_id, created_at, t_type, category, amount in rows:
+        if t_type == "income":
+            t_type_ru = "Доход"
+            total_income += amount
+        else:
+            t_type_ru = "Расход"
+            total_expense += amount
+        writer.writerow([trans_id, created_at, t_type_ru, category, f"{amount:.2f}"])
+
+    balance = total_income - total_expense
+    writer.writerow([])
+    writer.writerow(["", "", "", "ИТОГО ДОХОД ЗА МЕСЯЦ:", f"{total_income:.2f}"])
+    writer.writerow(["", "", "", "ИТОГО РАСХОД ЗА МЕСЯЦ:", f"{total_expense:.2f}"])
+    writer.writerow(["", "", "", "ИТОГОВЫЙ БАЛАНС:", f"{balance:.2f}"])
+
+    doc = BufferedInputFile(
+        output.getvalue().encode("utf-8-sig"),
+        filename="cashcompass_month_report.csv"
+    )
+    await message.answer_document(
+        document=doc,
+        caption=(
+            f"📥 <b>Ваш отчёт за текущий месяц готов!</b>\n\n"
+            f"🟢 Общий доход: <b>{total_income:.2f} ₽</b>\n"
+            f"🔴 Общий расход: <b>{total_expense:.2f} ₽</b>\n"
+            f"💰 Баланс за месяц: <b>{balance:.2f} ₽</b>"
+        ),
+        parse_mode="HTML"
+    )
+
+
 @dp.message(F.photo)
 async def handle_receipt_photo(message: types.Message, state: FSMContext):
     status_msg = await message.answer("🔍 Сканирую чек, подождите пару секунд...")
@@ -757,7 +805,18 @@ async def confirm_receipt(callback: types.CallbackQuery, state: FSMContext):
         return
 
     user_id = callback.from_user.id
-    await db.add_transaction(user_id, "expense", category, amount)
+    user_id = callback.from_user.id
+    balance = await db.get_total_balance(user_id)
+    if amount > balance:
+        await state.clear()
+        await callback.message.edit_text(
+            f"❌ <b>Недостаточно средств для оплаты чека!</b>\n"
+            f"Сумма чека: <b>{amount:.2f} ₽</b>, доступно: <b>{balance:.2f} ₽</b>.",
+            parse_mode="HTML"
+        )
+        await callback.answer("Недостаточно средств!", show_alert=True)
+        return
+
     await state.clear()
 
     reply_text = f"✅ Чек записан в расходы!\nРасход: {amount:.2f} ₽\nКатегория: {category}"
@@ -804,7 +863,17 @@ async def cancel_receipt(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@dp.message(F.text)
+from aiogram import Router
+
+fallback_router = Router()
+
+import html
+from aiogram import Router
+
+fallback_router = Router()
+
+
+@fallback_router.message(F.text)
 async def quick_entry_handler(message: types.Message):
     text = message.text.strip()
     match_cat_first = re.match(r"^(\+?)([а-яА-Яa-zA-Z\s]+?)\s+(\d+(?:[.,]\d+)?)$", text)
@@ -831,9 +900,25 @@ async def quick_entry_handler(message: types.Message):
     category = category.strip().capitalize()
     user_id = message.from_user.id
 
+    # Защита от ухода в минус
+    if trans_type == "expense":
+        balance = await db.get_total_balance(user_id)
+        if amount > balance:
+            await message.answer(
+                f"❌ <b>Недостаточно средств на балансе!</b>\n\n"
+                f"💸 Сумма расхода: <b>{amount:.2f} ₽</b>\n"
+                f"💰 Вам доступно: <b>{balance:.2f} ₽</b>\n\n"
+                f"<i>Операция не записана, чтобы баланс не ушёл в минус. Сначала запишите доход (например: <code>+1000 Доход</code>).</i>",
+                parse_mode="HTML",
+                reply_markup=get_main_kb()
+            )
+            return
+
     await db.add_transaction(user_id, trans_type, category, amount)
     type_word = "Доход" if trans_type == "income" else "Расход"
-    reply_text = f"⚡ Быстрая запись выполнена!\n{type_word}: {amount:.2f} ₽\nКатегория: {category}"
+    safe_category = html.escape(category)
+
+    reply_text = f"⚡ Быстрая запись выполнена!\n{type_word}: {amount:.2f} ₽\nКатегория: {safe_category}"
     reply_text += await build_transaction_feedback(user_id, trans_type)
 
     await message.answer(reply_text, parse_mode="HTML", reply_markup=get_main_kb())
@@ -910,6 +995,13 @@ async def on_shutdown(bot: Bot):
 
 async def main():
     bot = Bot(token=BOT_TOKEN)
+
+    dp.include_router(handlers_statements.router)
+    dp.include_router(handlers_ai.router)
+    dp.include_router(handlers_family.router)
+    dp.include_router(handlers_invest.router)
+    dp.include_router(handlers_support.router)
+    dp.include_router(fallback_router)
 
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)

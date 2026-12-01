@@ -98,7 +98,7 @@ async def parse_receipt_image(image_bytes: bytes) -> dict:
         s_list = parsed.get("s")
         if s_list:
             try:
-                amount = float(s_list)
+                amount = float(s_list)[0]
                 # Дополнительно запрашиваем текст чека, чтобы угадать магазин/категорию
                 full_text = await recognize_text_via_api(image_bytes)
                 category = detect_category(full_text)

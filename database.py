@@ -28,6 +28,10 @@ async def init_db():
                 FOREIGN KEY (user_id) REFERENCES users (telegram_id) ON DELETE CASCADE
             )
         """)
+        try:
+            await db.execute("ALTER TABLE transactions ADD COLUMN is_deleted INTEGER DEFAULT 0")
+        except Exception:
+            pass
 
         await db.execute("""
             CREATE TABLE IF NOT EXISTS goals (
@@ -73,6 +77,48 @@ async def init_db():
                 amount REAL NOT NULL CHECK (amount > 0),
                 day_of_month INTEGER NOT NULL CHECK (day_of_month BETWEEN 1 AND 31),
                 last_executed TEXT DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users (telegram_id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS families (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                invite_code TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS family_members (
+                user_id INTEGER PRIMARY KEY,
+                family_id INTEGER NOT NULL,
+                member_name TEXT NOT NULL,
+                FOREIGN KEY (family_id) REFERENCES families (id) ON DELETE CASCADE
+            )
+        """)
+
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS family_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                family_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                member_name TEXT NOT NULL,
+                type TEXT NOT NULL,
+                category TEXT NOT NULL,
+                amount REAL NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (family_id) REFERENCES families (id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS investments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                ticker TEXT NOT NULL,
+                quantity REAL NOT NULL CHECK (quantity > 0),
+                buy_price_rub REAL NOT NULL CHECK (buy_price_rub >= 0),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users (telegram_id) ON DELETE CASCADE
             )
         """)
@@ -123,7 +169,7 @@ async def get_monthly_summary(user_id: int):
                 """
                 SELECT type, SUM(amount) 
                 FROM transactions 
-                WHERE user_id = ? AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')
+                WHERE user_id = ? AND is_deleted = 0 AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')
                 GROUP BY type
                 """,
                 (user_id,)
@@ -136,13 +182,12 @@ async def get_monthly_summary(user_id: int):
 
 
 async def get_prev_month_expense(user_id: int) -> float:
-    """Возвращает сумму расходов за прошлый календарный месяц"""
     async with aiosqlite.connect(DB_NAME) as db:
         async with db.execute(
                 """
                 SELECT SUM(amount) 
                 FROM transactions 
-                WHERE user_id = ? 
+                WHERE user_id = ? AND is_deleted = 0
                   AND type = 'expense'
                   AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now', 'start of month', '-1 day')
                 """,
@@ -158,7 +203,7 @@ async def get_monthly_expenses_by_category(user_id: int):
                 """
                 SELECT category, SUM(amount) as total 
                 FROM transactions 
-                WHERE user_id = ? 
+                WHERE user_id = ? AND is_deleted = 0
                   AND type = 'expense' 
                   AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')
                 GROUP BY category 
@@ -175,7 +220,7 @@ async def get_recent_transactions(user_id: int, limit: int = 5):
                 """
                 SELECT id, type, category, amount, strftime('%d.%m %H:%M', created_at)
                 FROM transactions
-                WHERE user_id = ?
+                WHERE user_id = ? AND is_deleted = 0
                 ORDER BY id DESC
                 LIMIT ?
                 """,
@@ -185,9 +230,10 @@ async def get_recent_transactions(user_id: int, limit: int = 5):
 
 
 async def delete_transaction_by_id(user_id: int, trans_id: int) -> bool:
+    """Помечает транзакцию как удалённую, исключая её из всех отчётов и баланса"""
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
-            "DELETE FROM transactions WHERE id = ? AND user_id = ?",
+            "UPDATE transactions SET is_deleted = 1 WHERE id = ? AND user_id = ? AND is_deleted = 0",
             (trans_id, user_id)
         )
         await db.commit()
@@ -200,7 +246,7 @@ async def get_all_transactions(user_id: int):
                 """
                 SELECT id, created_at, type, category, amount
                 FROM transactions
-                WHERE user_id = ? 
+                WHERE user_id = ? AND is_deleted = 0
                   AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')
                 ORDER BY created_at DESC
                 """,
@@ -219,7 +265,7 @@ async def get_all_users() -> list[int]:
 async def get_total_balance(user_id: int) -> float:
     async with aiosqlite.connect(DB_NAME) as db:
         async with db.execute(
-                "SELECT type, SUM(amount) FROM transactions WHERE user_id = ? GROUP BY type",
+                "SELECT type, SUM(amount) FROM transactions WHERE user_id = ? AND is_deleted = 0 GROUP BY type",
                 (user_id,)
         ) as cursor:
             rows = await cursor.fetchall()
@@ -229,7 +275,6 @@ async def get_total_balance(user_id: int) -> float:
             return totals['income'] - totals['expense']
 
 
-# --- ПОИСК ---
 async def search_transactions(user_id: int, query: str, limit: int = 20):
     async with aiosqlite.connect(DB_NAME) as db:
         await db.create_function("LOWER", 1, lambda s: s.lower() if s else s)
@@ -238,7 +283,7 @@ async def search_transactions(user_id: int, query: str, limit: int = 20):
                 """
                 SELECT id, type, category, amount, strftime('%d.%m.%Y %H:%M', created_at)
                 FROM transactions
-                WHERE user_id = ? 
+                WHERE user_id = ? AND is_deleted = 0
                   AND (LOWER(category) LIKE ? OR CAST(amount AS TEXT) LIKE ? OR strftime('%d.%m.%Y', created_at) LIKE ?)
                 ORDER BY created_at DESC
                 LIMIT ?
@@ -472,3 +517,149 @@ async def update_recurring_executed(rec_id: int, month_str: str):
             (month_str, rec_id)
         )
         await db.commit()
+
+
+async def add_transaction_if_not_exists(user_id: int, trans_type: str, category: str, amount: float,
+                                        date_str: str) -> bool:
+    """Добавляет операцию из выписки, только если такой записи ещё нет в этот день"""
+    async with aiosqlite.connect(DB_NAME) as db:
+        async with db.execute(
+                """
+                SELECT id FROM transactions 
+                WHERE user_id = ? AND type = ? AND category = ? AND ABS(amount - ?) < 0.01
+                  AND strftime('%Y-%m-%d', created_at) = ?
+                """,
+                (user_id, trans_type, category, amount, date_str[:10])
+        ) as cursor:
+            if await cursor.fetchone():
+                return False
+
+        await db.execute(
+            "INSERT INTO transactions (user_id, type, category, amount, created_at) VALUES (?, ?, ?, ?, ?)",
+            (user_id, trans_type, category, amount, date_str)
+        )
+        await db.commit()
+        return True
+
+
+# --- СЕМЕЙНЫЙ / ОБЩИЙ БЮДЖЕТ ---
+async def create_family(user_id: int, member_name: str, family_name: str, invite_code: str):
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute(
+            "INSERT INTO families (invite_code, name) VALUES (?, ?)",
+            (invite_code, family_name)
+        )
+        family_id = cursor.lastrowid
+        await db.execute(
+            "INSERT OR REPLACE INTO family_members (user_id, family_id, member_name) VALUES (?, ?, ?)",
+            (user_id, family_id, member_name)
+        )
+        await db.commit()
+        return family_id
+
+
+async def join_family_by_code(user_id: int, member_name: str, invite_code: str) -> str | None:
+    async with aiosqlite.connect(DB_NAME) as db:
+        async with db.execute(
+                "SELECT id, name FROM families WHERE invite_code = ?",
+                (invite_code.upper(),)
+        ) as cursor:
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            family_id, family_name = row
+
+        await db.execute(
+            "INSERT OR REPLACE INTO family_members (user_id, family_id, member_name) VALUES (?, ?, ?)",
+            (user_id, family_id, member_name)
+        )
+        await db.commit()
+        return family_name
+
+
+async def get_user_family(user_id: int):
+    async with aiosqlite.connect(DB_NAME) as db:
+        async with db.execute(
+                """
+                SELECT f.id, f.name, f.invite_code, fm.member_name
+                FROM family_members fm
+                JOIN families f ON f.id = fm.family_id
+                WHERE fm.user_id = ?
+                """,
+                (user_id,)
+        ) as cursor:
+            return await cursor.fetchone()
+
+
+async def leave_family(user_id: int):
+    async with aiosqlite.connect(DB_NAME) as db:
+        await db.execute("DELETE FROM family_members WHERE user_id = ?", (user_id,))
+        await db.commit()
+
+
+async def add_family_transaction(family_id: int, user_id: int, member_name: str, trans_type: str, category: str,
+                                 amount: float):
+    async with aiosqlite.connect(DB_NAME) as db:
+        await db.execute(
+            """
+            INSERT INTO family_transactions (family_id, user_id, member_name, type, category, amount)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (family_id, user_id, member_name, trans_type, category, amount)
+        )
+        await db.commit()
+
+
+async def get_family_summary_and_recent(family_id: int, limit: int = 8):
+    async with aiosqlite.connect(DB_NAME) as db:
+        async with db.execute(
+                "SELECT type, SUM(amount) FROM family_transactions WHERE family_id = ? GROUP BY type",
+                (family_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+            totals = {'income': 0.0, 'expense': 0.0}
+            for t_type, total in rows:
+                totals[t_type] = total
+
+        async with db.execute(
+                """
+                SELECT member_name, type, category, amount, strftime('%d.%m %H:%M', created_at)
+                FROM family_transactions
+                WHERE family_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (family_id, limit)
+        ) as cursor:
+            recent = await cursor.fetchall()
+
+        return totals, recent
+
+
+# --- ИНВЕСТИЦИИ И КРИПТОПОРТФЕЛЬ ---
+async def add_investment(user_id: int, ticker: str, quantity: float, buy_price_rub: float):
+    async with aiosqlite.connect(DB_NAME) as db:
+        await db.execute(
+            "INSERT INTO investments (user_id, ticker, quantity, buy_price_rub) VALUES (?, ?, ?, ?)",
+            (user_id, ticker.upper(), quantity, buy_price_rub)
+        )
+        await db.commit()
+
+
+async def get_investments(user_id: int):
+    async with aiosqlite.connect(DB_NAME) as db:
+        async with db.execute(
+                "SELECT id, ticker, quantity, buy_price_rub FROM investments WHERE user_id = ? ORDER BY id DESC",
+                (user_id,)
+        ) as cursor:
+            return await cursor.fetchall()
+
+
+async def delete_investment(user_id: int, inv_id: int) -> bool:
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute(
+            "DELETE FROM investments WHERE id = ? AND user_id = ?",
+            (inv_id, user_id)
+        )
+        await db.commit()
+        return cursor.rowcount > 0

@@ -2,3 +2,4 @@ aiogram
 aiosqlite
 matplotlib
 python-dotenv
+pypdf
