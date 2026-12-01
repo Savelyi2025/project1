@@ -875,7 +875,9 @@ fallback_router = Router()
 
 @fallback_router.message(F.text)
 async def quick_entry_handler(message: types.Message):
+    await db.add_user(message.from_user.id, message.from_user.username)
     text = message.text.strip()
+
     match_cat_first = re.match(r"^(\+?)([а-яА-Яa-zA-Z\s]+?)\s+(\d+(?:[.,]\d+)?)$", text)
     match_num_first = re.match(r"^(\+?)(\d+(?:[.,]\d+)?)\s+([а-яА-Яa-zA-Z\s]+)$", text)
 
