@@ -8,10 +8,13 @@ import numpy as np
 OCR_API_KEY = "helloworld"
 
 CATEGORY_KEYWORDS = {
-    "Еда": ["пятерочка", "магнит", "перекресток", "лента", "вкусвилл", "ашан", "дикси", "кафе", "кофе", "бургер", "пицц", "продукты", "столовая", "пекарня"],
-    "Транспорт": ["такси", "яндекс go", "uber", "метро", "автобус", "ржд", "аэрофлот", "бензин", "азс", "лукойл", "газпромнефть", "парковка", "самокат"],
+    "Еда": ["пятерочка", "магнит", "перекресток", "лента", "вкусвилл", "ашан", "дикси", "кафе", "кофе", "бургер",
+            "пицц", "продукты", "столовая", "пекарня"],
+    "Транспорт": ["такси", "яндекс go", "uber", "метро", "автобус", "ржд", "аэрофлот", "бензин", "азс", "лукойл",
+                  "газпромнефть", "парковка", "самокат"],
     "Учеба": ["книг", "литрес", "читай-город", "канцтовар", "тетрад", "курс", "универ", "обучен", "печать", "ксерокс"],
-    "Развлечения": ["кино", "театр", "концерт", "steam", "игр", "подписк", "яндекс плюс", "музык", "озон", "wildberries", "wb"]
+    "Развлечения": ["кино", "театр", "концерт", "steam", "игр", "подписк", "яндекс плюс", "музык", "озон",
+                    "wildberries", "wb"]
 }
 
 
@@ -72,7 +75,7 @@ async def recognize_text_via_api(image_bytes: bytes) -> str:
                     result = await resp.json()
                     parsed_results = result.get("ParsedResults")
                     if parsed_results:
-                        return parsed_results.get("ParsedText", "")
+                        return parsed_results[0].get("ParsedText", "")
     except Exception:
         pass
     return ""
@@ -98,7 +101,7 @@ async def parse_receipt_image(image_bytes: bytes) -> dict:
         s_list = parsed.get("s")
         if s_list:
             try:
-                amount = float(s_list)[0]
+                amount = float(s_list[0])
                 # Дополнительно запрашиваем текст чека, чтобы угадать магазин/категорию
                 full_text = await recognize_text_via_api(image_bytes)
                 category = detect_category(full_text)

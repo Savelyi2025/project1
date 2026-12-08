@@ -993,6 +993,7 @@ async def on_shutdown(bot: Bot):
         bot,
         "🔴 <b>Бот CashCompass временно выключен</b> на техническое обслуживание."
     )
+    await db.close_db()
 
 
 async def main():
