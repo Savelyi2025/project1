@@ -1,3 +1,12 @@
+import subprocess
+import sys
+
+for pkg in ("asyncpg", "pypdf", "opencv-python-headless", "numpy"):
+    try:
+        __import__(pkg.split("-")[0].replace("opencv", "cv2"))
+    except ImportError:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", pkg])
+
 import asyncio
 import calendar
 import csv
