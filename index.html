@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CashCompass Mini App</title>
+    <script>
+        ["telegram.org/js/telegram-web-app.js", "cdn.jsdelivr.net/npm/chart.js", "cdn.jsdelivr.net/npm/@supabase/supabase-js@2"].forEach(path => {
+            document.write('<scr' + 'ipt src="https://' + path + '"></scr' + 'ipt>');
+        });
+    </script>
+    <style>
+        :root {
+            --bg: var(--tg-theme-bg-color, #f4f6f9);
+            --card: var(--tg-theme-secondary-bg-color, #ffffff);
+            --text: var(--tg-theme-text-color, #1c1e21);
+            --hint: var(--tg-theme-hint-color, #6c757d);
+            --btn: var(--tg-theme-button-color, #2ea6ff);
+            --btn-text: var(--tg-theme-button-text-color, #ffffff);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            padding: 16px;
+            padding-bottom: 40px;
+        }
+
+        .card {
+            background: var(--card);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+        }
+
+        .balance-title {
+            font-size: 13px;
+            color: var(--hint);
+            margin-bottom: 4px;
+        }
+
+        .balance-val {
+            font-size: 32px;
+            font-weight: 800;
+            letter-spacing: -0.5px;
+        }
+
+        .stats-row {
+            display: flex;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .stat-box {
+            flex: 1;
+            background: var(--bg);
+            padding: 10px;
+            border-radius: 12px;
+        }
+
+        .stat-label {
+            font-size: 12px;
+            color: var(--hint);
+        }
+
+        .stat-num {
+            font-size: 16px;
+            font-weight: 700;
+            margin-top: 2px;
+        }
+
+        .inc {
+            color: #28a745;
+        }
+
+        .exp {
+            color: #dc3545;
+        }
+
+        h3 {
+            font-size: 16px;
+            margin-bottom: 12px;
+        }
+
+        .form-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        select, input {
+            width: 100%;
+            padding: 12px;
+            border-radius: 12px;
+            border: 1px solid rgba(128, 128, 128, 0.25);
+            background: var(--bg);
+            color: var(--text);
+            font-size: 15px;
+            outline: none;
+        }
+
+        button {
+            width: 100%;
+            padding: 13px;
+            border: none;
+            border-radius: 12px;
+            background: var(--btn);
+            color: var(--btn-text);
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:active {
+            opacity: 0.85;
+        }
+
+        .tx-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 0;
+            border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+        }
+
+        .tx-item:last-child {
+            border-bottom: none;
+        }
+
+        .tx-cat {
+            font-weight: 600;
+            font-size: 14px;
+        }
+
+        .tx-date {
+            font-size: 12px;
+            color: var(--hint);
+        }
+
+        .chart-wrap {
+            max-width: 240px;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div class="balance-title">Общий баланс</div>
+    <div class="balance-val" id="totalBalance">0 ₽</div>
+    <div class="stats-row">
+        <div class="stat-box">
+            <div class="stat-label">Доходы (мес)</div>
+            <div class="stat-num inc" id="monthIncome">+0 ₽</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Расходы (мес)</div>
+            <div class="stat-num exp" id="monthExpense">-0 ₽</div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h3>➕ Быстрая операция</h3>
+    <div class="form-row">
+        <select id="txType" style="width: 42%;">
+            <option value="expense">Расход</option>
+            <option value="income">Доход</option>
+        </select>
+        <input type="number" id="txAmount" placeholder="Сумма, ₽" inputmode="decimal">
+    </div>
+    <div class="form-row">
+        <input type="text" id="txCategory" placeholder="Категория (Еда, Такси, Стипендия)">
+    </div>
+    <button onclick="addTransaction()">Сохранить операцию</button>
+</div>
+
+<div class="card">
+    <h3>📊 Структура расходов за месяц</h3>
+    <div class="chart-wrap">
+        <canvas id="expenseChart"></canvas>
+    </div>
+</div>
+
+<div class="card">
+    <h3>📜 Последние операции</h3>
+    <div id="txList">Загрузка...</div>
+</div>
+<script>
+    const SUPABASE_URL = "https://glwsqjjyiggfuqmrftim.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_secret_D6Zj7eTQ7c9Jt8QIdFJ1zQ_BTX48uYA";
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+
+    const userId = tg.initDataUnsafe?.user?.id || 8207465719;
+    let chartInstance = null;
+
+    async function loadData() {
+        const {data: txs, error} = await sb
+            .from('transactions')
+            .select('*')
+            .eq('user_id', userId)
+            .order('id', {ascending: false});
+
+        if (error) {
+            document.getElementById('txList').innerText = 'Ошибка загрузки: ' + error.message;
+            return;
+        }
+
+        const now = new Date();
+        const curMonth = now.getMonth();
+        const curYear = now.getFullYear();
+
+        let balance = 0;
+        let monthInc = 0;
+        let monthExp = 0;
+        const catMap = {};
+
+        txs.forEach(tx => {
+            const amt = Number(tx.amount);
+            const dt = new Date(tx.created_at);
+            const isThisMonth = dt.getMonth() === curMonth && dt.getFullYear() === curYear;
+
+            if (tx.type === 'income') {
+                balance += amt;
+                if (isThisMonth) monthInc += amt;
+            } else {
+                balance -= amt;
+                if (isThisMonth) {
+                    monthExp += amt;
+                    catMap[tx.category] = (catMap[tx.category] || 0) + amt;
+                }
+            }
+        });
+
+        document.getElementById('totalBalance').innerText = `${balance.toLocaleString('ru-RU')} ₽`;
+        document.getElementById('monthIncome').innerText = `+${monthInc.toLocaleString('ru-RU')} ₽`;
+        document.getElementById('monthExpense').innerText = `-${monthExp.toLocaleString('ru-RU')} ₽`;
+
+        const listEl = document.getElementById('txList');
+        const recent = txs.slice(0, 7);
+        if (!recent.length) {
+            listEl.innerHTML = '<div class="tx-date">Операций пока нет</div>';
+        } else {
+            listEl.innerHTML = recent.map(tx => {
+                const d = new Date(tx.created_at);
+                const dateStr = d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}) + ' ' +
+                    d.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+                return `
+                    <div class="tx-item">
+                        <div>
+                            <div class="tx-cat">${tx.category}</div>
+                            <div class="tx-date">${dateStr}</div>
+                        </div>
+                        <div class="stat-num ${tx.type === 'income' ? 'inc' : 'exp'}">
+                            ${tx.type === 'income' ? '+' : '-'}${Number(tx.amount).toLocaleString('ru-RU')} ₽
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        renderChart(catMap);
+    }
+
+    function renderChart(catMap) {
+        const ctx = document.getElementById('expenseChart').getContext('2d');
+        if (chartInstance) chartInstance.destroy();
+
+        const labels = Object.keys(catMap);
+        const values = Object.values(catMap);
+
+        chartInstance = new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: labels.length ? labels : ['Нет трат'],
+                datasets: [{
+                    data: values.length ? values : [1],
+                    backgroundColor: values.length ? ['#4E79A7', '#F28E2B', '#E15759', '#76B7B2', '#59A14F', '#EDC948'] : ['#e0e0e0'],
+                    borderWidth: 0
+                }]
+            },
+            options: {plugins: {legend: {position: 'bottom'}}, cutout: '65%'}
+        });
+    }
+
+    async function addTransaction() {
+        const type = document.getElementById('txType').value;
+        const amount = parseFloat(document.getElementById('txAmount').value);
+        let category = document.getElementById('txCategory').value.trim() || 'Другое';
+        category = category.charAt(0).toUpperCase() + category.slice(1);
+
+        if (!amount || amount <= 0) {
+            tg.showAlert('Введите корректную сумму!');
+            return;
+        }
+
+        await sb.from('users').upsert({telegram_id: userId}, {onConflict: 'telegram_id'});
+        const {error} = await sb.from('transactions').insert({
+            user_id: userId,
+            type: type,
+            category: category,
+            amount: amount
+        });
+
+        if (error) {
+            tg.showAlert('Ошибка сохранения: ' + error.message);
+            return;
+        }
+
+        document.getElementById('txAmount').value = '';
+        document.getElementById('txCategory').value = '';
+        tg.HapticFeedback.notificationOccurred('success');
+        await loadData();
+    }
+
+    loadData();
+</script>
+</body>
+</html>
