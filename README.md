@@ -1,5 +1,5 @@
 # project1
-# 🧭 CashCompass — Умный Telegram-бот для учёта личных и семейных финансов
+# 🧭 CashCompass - Умный Telegram-бот для учёта личных и семейных финансов
 
 ![Python](https://shields.io)
 ![aiogram](https://shields.io)
