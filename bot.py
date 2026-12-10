@@ -66,8 +66,7 @@ class FinanceForm(StatesGroup):
 def get_main_kb():
     kb = [
         [KeyboardButton(text="📱 Открыть Mini App",
-                        web_app=WebAppInfo(url="https://ваш_логин.github.io/CashCompass-Bot/"))],
-        [KeyboardButton(text="📊 Отчет и прогноз"), KeyboardButton(text="📈 График расходов")],
+                        web_app=WebAppInfo(url="https://github.io"))],
         [KeyboardButton(text="📊 Отчет и прогноз"), KeyboardButton(text="📈 График расходов")],
         [KeyboardButton(text="🐷 Копилка"), KeyboardButton(text="🔄 Подписки")],
         [KeyboardButton(text="🧠 ИИ-советник"), KeyboardButton(text="👨‍👩‍👧‍👦 Семья")],
@@ -602,7 +601,7 @@ async def show_subscriptions(message: types.Message):
     lines = ["🔄 <b>Ваши регулярные подписки:</b>\n"]
     total_monthly = 0.0
 
-    for sub_id, title, amount, pay_day, _ in subs:
+    for sub_id, title, amount, pay_day in subs:
         total_monthly += amount
         lines.append(f"🔹 <b>{title}</b> — <b>{amount:.2f} ₽</b> (списание <b>{pay_day}-го</b> числа)")
         inline_kb.append([
@@ -808,6 +807,7 @@ async def handle_receipt_photo(message: types.Message, state: FSMContext):
 
 
 @dp.callback_query(F.data == "receipt_confirm")
+@dp.callback_query(F.data == "receipt_confirm")
 async def confirm_receipt(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     amount = data.get("receipt_amount")
@@ -817,7 +817,6 @@ async def confirm_receipt(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer("Данные чека устарели. Отправьте фото заново.", show_alert=True)
         return
 
-    user_id = callback.from_user.id
     user_id = callback.from_user.id
     balance = await db.get_total_balance(user_id)
     if amount > balance:
@@ -830,6 +829,7 @@ async def confirm_receipt(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer("Недостаточно средств!", show_alert=True)
         return
 
+    await db.add_transaction(user_id, "expense", category, amount)
     await state.clear()
 
     reply_text = f"✅ Чек записан в расходы!\nРасход: {amount:.2f} ₽\nКатегория: {category}"
@@ -981,7 +981,7 @@ async def subscription_reminder_worker(bot: Bot):
                 if msg_text:
                     try:
                         await bot.send_message(chat_id=user_id, text=msg_text, parse_mode="HTML")
-                        await db.update_subscription_reminded(sub_id, today_str)
+                        await db.mark_subscription_reminded(sub_id, today_str)
                         await asyncio.sleep(0.05)
                     except Exception as e:
                         logging.warning(f"Не удалось отправить напоминание о подписке {sub_id}: {e}")
