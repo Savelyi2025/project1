@@ -28,6 +28,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from aiogram.types import WebAppInfo
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
@@ -64,6 +65,9 @@ class FinanceForm(StatesGroup):
 
 def get_main_kb():
     kb = [
+        [KeyboardButton(text="📱 Открыть Mini App",
+                        web_app=WebAppInfo(url="https://ваш_логин.github.io/CashCompass-Bot/"))],
+        [KeyboardButton(text="📊 Отчет и прогноз"), KeyboardButton(text="📈 График расходов")],
         [KeyboardButton(text="📊 Отчет и прогноз"), KeyboardButton(text="📈 График расходов")],
         [KeyboardButton(text="🐷 Копилка"), KeyboardButton(text="🔄 Подписки")],
         [KeyboardButton(text="🧠 ИИ-советник"), KeyboardButton(text="👨‍👩‍👧‍👦 Семья")],
