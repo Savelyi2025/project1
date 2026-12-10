@@ -1,6 +1,4 @@
 # project1
-итоговый проект за первый курс 2
-
 # 🧭 CashCompass — Умный Telegram-бот для учёта личных и семейных финансов
 
 ![Python](https://shields.io)
