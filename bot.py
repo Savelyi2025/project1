@@ -66,7 +66,7 @@ class FinanceForm(StatesGroup):
 def get_main_kb():
     kb = [
         [KeyboardButton(text="📱 Открыть Mini App",
-                        web_app=WebAppInfo(url="https://github.io"))],
+                        web_app=WebAppInfo(url="https://savelyi2025.github.io"))],
         [KeyboardButton(text="📊 Отчет и прогноз"), KeyboardButton(text="📈 График расходов")],
         [KeyboardButton(text="🐷 Копилка"), KeyboardButton(text="🔄 Подписки")],
         [KeyboardButton(text="🧠 ИИ-советник"), KeyboardButton(text="👨‍👩‍👧‍👦 Семья")],
